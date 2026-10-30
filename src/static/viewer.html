@@ -91,7 +91,7 @@
       <header class="side-head tabs">
         <button data-ptab="outline" title="Table of Contents"><i data-icon="toc"></i></button>
         <button data-ptab="comments" title="Annotations"><i data-icon="annotations"></i><span class="badge" id="comment-count" hidden></span></button>
-        <button data-ptab="agent" title="Ask Agent"><i data-icon="agent"></i></button>
+        <button data-ptab="agent" title="AI writing assistant" aria-label="AI writing assistant"><i data-icon="agent"></i></button>
         <span class="spacer"></span>
         <button class="icon-btn" data-act="toggle-panel" title="Close sidebar"><i data-icon="panel-right" data-size="17"></i></button>
       </header>
@@ -120,18 +120,26 @@
       </div>
 
       <div class="panel-pane" data-ppane="agent" id="agent-pane" hidden>
+        <div class="agent-heading"><b>AI writing assistant</b><p class="hint">Describe a change. Review it before applying.</p></div>
+        <div class="agent-context"><span class="hint">Current document</span><b id="agent-document"></b></div>
         <div id="agent-host" class="notice" hidden></div>
-        <label class="field-label" for="agent-prompt">Ask an agent to change this document</label>
-        <textarea id="agent-prompt" rows="5" placeholder="e.g. Tighten the introduction and add a summary table of the options"></textarea>
-        <div class="pane-actions">
-          <span class="spacer"></span>
-          <button class="btn small ghost" data-act="agent-copy">Copy prompt</button>
-          <button class="btn small" data-act="agent-stop" hidden>Stop</button>
-          <button class="btn small primary" data-act="agent-run" title="⌘Enter">Run</button>
+        <div class="agent-tasks" role="group" aria-label="Quick tasks">
+          <button class="btn small" data-task="polish">Polish writing</button>
+          <button class="btn small" data-task="shorten">Make concise</button>
+          <button class="btn small" data-task="summary">Add summary</button>
+          <button class="btn small" data-task="proofread">Fix grammar</button>
         </div>
-        <p class="hint">The agent edits an isolated copy. You review a +/− diff before anything is applied.</p>
-        <p id="agent-dest" class="hint" hidden></p>
-        <div id="agent-status" class="status-line"></div>
+        <label class="field-label" for="agent-prompt">What would you like to change?</label>
+        <textarea id="agent-prompt" rows="5" placeholder="e.g. Tighten the introduction and add a summary table of the options" aria-describedby="agent-safety"></textarea>
+        <div class="pane-actions">
+          <button class="btn small ghost" data-act="agent-copy">Copy prompt</button>
+          <span class="spacer"></span>
+          <button class="btn small" data-act="agent-stop" hidden>Stop</button>
+          <button class="btn small primary" data-act="agent-run" title="⌘ / Ctrl + Enter">Preview changes</button>
+        </div>
+        <p id="agent-safety" class="hint">Your document stays unchanged until you apply the preview.</p>
+        <div class="agent-provider"><p id="agent-dest" class="hint" hidden></p><button class="btn small ghost" data-act="agent-settings">AI settings</button></div>
+        <div id="agent-status" class="status-line" role="status" aria-live="polite"></div>
         <div id="agent-log"></div>
         <div id="agent-result" hidden></div>
       </div>

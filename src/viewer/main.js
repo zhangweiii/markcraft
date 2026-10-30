@@ -349,6 +349,7 @@ async function loadSource(src, { push = true, replace = false, initialText = nul
   const mode = keepMode ? S.mode : src.kind === 'new' ? 'edit' : S.settings.defaultMode;
   S.mode = null;
   await setMode(mode);
+  if (!$('#agent-pane').hidden) agent.refresh();
   if (location.hash) {
     const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
     target?.scrollIntoView();
@@ -1153,7 +1154,7 @@ const review = new Review({
 
 const agent = new AgentPanel({
   el: $('#agent-pane'),
-  getDoc: () => ({ text: S.mode === 'source' ? els.source.value : S.text, name: S.source?.name || 'Untitled.md', path: S.source?.path || 'Untitled.md', dirPath: S.source?.dirPath }),
+  getDoc: () => ({ text: S.mode === 'source' ? els.source.value : S.text, name: S.source?.name || 'Untitled.md', path: S.source?.path || 'Untitled.md', key: S.source?.key, dirPath: S.source?.dirPath }),
   onApply: async (text, andSave) => {
     S.text = text;
     markDirty();
