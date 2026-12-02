@@ -1,9 +1,9 @@
 {
   "name": {
-    "message": "MarkCraft – Markdown Viewer & Editor"
+    "message": "Markdown Viewer & Editor – MarkCraft"
   },
   "description": {
-    "message": "Read, edit, review and present Markdown: diagrams, math, WYSIWYG editing, annotations, slides, Word/HTML/PDF export, AI agent."
+    "message": "Open local or online Markdown (.md) files. Edit with live preview, render Mermaid and LaTeX, export to Word or print to PDF."
   },
   "cmdOpen": {
     "message": "Open a Markdown file in MarkCraft"
