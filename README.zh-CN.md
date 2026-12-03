@@ -51,6 +51,7 @@ npm run build          # 输出到 dist/
 
 ### 阅读
 - 自动接管 `file://` 和 http(s) 上的原始 `.md` / `.markdown` / `.mdx` 等文件，例如 raw.githubusercontent.com；`.txt` 也可以按 Markdown 渲染（llms.txt、更新日志等）。
+- 在 Chrome 里访问本地 Markdown 时，地址栏保留原始 `file://` 文件地址。
 - 支持 GFM：表格、任务列表（可点击勾选，会写回源码）、删除线、自动链接、脚注、GitHub 提示块（`> [!NOTE]`）、YAML front matter。
 - highlight.js 语法高亮，代码块带一键复制按钮，行号可选。
 - KaTeX 数学公式：`$…$`、`$$…$$`、`\(…\)`、`\[…\]`、```` ```math ````。

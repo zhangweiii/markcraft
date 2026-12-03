@@ -146,7 +146,7 @@ export function comboFromEvent(e) {
   return parts.join('+');
 }
 
-export async function mountSettings(root, { compact = false, onClose } = {}) {
+export async function mountSettings(root, { compact = false, onClose, reloadPage = () => location.reload() } = {}) {
   let s = await getSettings();
   let active = sessionStorage.getItem('mc-settings-tab') || 'general';
   let filter = '';
@@ -285,7 +285,7 @@ export async function mountSettings(root, { compact = false, onClose } = {}) {
 
   async function save(patch, opts = {}) {
     s = await setSettings(patch);
-    if (opts.reload) return location.reload();
+    if (opts.reload) return reloadPage();
     if (opts.render !== false) render();
   }
 
@@ -408,7 +408,7 @@ export async function mountSettings(root, { compact = false, onClose } = {}) {
         if (!confirm(t('This will replace your current settings.'))) return;
         const clean = Object.fromEntries(Object.entries(data.settings).filter(([k]) => k in DEFAULTS));
         await chrome.storage.sync.set({ settings: { ...DEFAULTS, ...clean, plugins: { ...PLUGIN_DEFAULTS, ...(clean.plugins || {}) } } });
-        location.reload();
+        reloadPage();
       };
       input.click();
     }
@@ -418,7 +418,7 @@ export async function mountSettings(root, { compact = false, onClose } = {}) {
       b.textContent = '✓';
     }
     if (op === 'annotations' && confirm(t('Delete all annotations for every document?'))) { await db.clear('comments'); b.textContent = '✓'; }
-    if (op === 'reset-all' && confirm(t('This will reset all settings to their default values. This action cannot be undone.'))) { await resetSettings(); location.reload(); }
+    if (op === 'reset-all' && confirm(t('This will reset all settings to their default values. This action cannot be undone.'))) { await resetSettings(); reloadPage(); }
   });
 
   // Shortcut recording.

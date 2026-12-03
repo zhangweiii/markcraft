@@ -28,8 +28,10 @@ async function launch(lang) {
 // Opens a document with the given settings/layout and waits for diagrams and fonts.
 async function open(ctx, name, { settings = {}, layout = {} } = {}) {
   const page = await ctx.newPage();
-  await page.goto(docUrl(name));
-  await page.waitForURL(/viewer\.html/);
+  const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+  const viewer = new URL('viewer.html', worker.url());
+  viewer.searchParams.set('file', docUrl(name));
+  await page.goto(viewer.href);
   await page.evaluate(async ({ settings, layout }) => {
     const cur = (await chrome.storage.sync.get('settings')).settings || {};
     await chrome.storage.sync.set({ settings: { ...cur, whatsNew: false, frontMatterCard: false, ...settings } });

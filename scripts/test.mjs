@@ -5,6 +5,7 @@ import { cp, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const root = path.resolve(import.meta.dirname, '..');
 const ext = path.join(root, 'dist');
@@ -26,6 +27,55 @@ const check = (name, ok, extra = '') => {
   if (!ok) failures++;
 };
 
+const worker = ctx.serviceWorkers()[0] || await ctx.waitForEvent('serviceworker');
+const viewer = new URL('viewer.html', worker.url()).href;
+const sampleUrl = pathToFileURL(sample).href;
+
+// Direct local previews keep the browser on the underlying file.
+const local = await ctx.newPage();
+const preview = local.frameLocator('iframe[title="MarkCraft"]');
+await local.goto(sampleUrl);
+await preview.locator('#doc h1').waitFor();
+check('file:// .md renders at its original URL', local.url() === sampleUrl);
+await preview.locator('#dock [data-act="toggle-edit"]').click();
+await preview.locator('#editor .ProseMirror').waitFor();
+check('editing a file preview keeps the file URL', local.url() === sampleUrl);
+await preview.locator('[data-mode="read"]').click();
+
+const otherUrl = pathToFileURL(path.join(work, 'sub', 'other.md')).href;
+const localLink = preview.locator('#doc a[href*="other.md"]');
+await localLink.waitFor();
+check('local Markdown links point to file URLs', await localLink.getAttribute('href') === otherUrl);
+await localLink.click();
+await local.waitForURL(otherUrl);
+await preview.locator('#doc h1').waitFor();
+check('relative link opens the next local file URL', await preview.locator('#doc h1').textContent() === 'Other document');
+await preview.locator('#doc a[href*="sample.md"]').click();
+await local.waitForURL(sampleUrl + '#code');
+await preview.locator('#doc h1').waitFor();
+const anchored = local.frames().find((frame) => frame.url().startsWith(viewer));
+check('heading fragment opens the linked section', await anchored.waitForFunction(() => document.querySelector('#scroller')?.scrollTop > 0).then(() => true));
+await local.goBack();
+check('browser Back returns to the previous file URL', local.url() === otherUrl);
+await local.goto(sampleUrl);
+await preview.locator('#dock [data-act="actions"]').click();
+await preview.locator('#actions-menu [data-act="search-folder"]').click();
+await preview.locator('#fx-search').fill('Back to');
+await preview.locator('.sr-line[href*="other.md"]').click();
+await local.waitForURL(otherUrl);
+await preview.locator('#findbar:not([hidden]) .find-count').filter({ hasText: '1 / 1' }).waitFor();
+check('folder search keeps its match and folder after navigating', await preview.locator('#fx-title').textContent() === path.basename(work));
+await local.goto(sampleUrl + '#raw');
+check('#raw displays the original Markdown', await local.locator('iframe').count() === 0 && (await local.locator('pre').textContent()).includes('# MarkCraft Sample'));
+
+const embeddedViewer = `<iframe src="${viewer}?file=${encodeURIComponent(sampleUrl)}"></iframe>`;
+const localHtml = path.join(work, 'embed.html');
+await writeFile(localHtml, embeddedViewer);
+await local.goto(pathToFileURL(localHtml).href);
+const refused = (tab) => tab.frameLocator('iframe').locator('body').filter({ hasText: 'cannot be embedded' }).waitFor().then(() => true);
+check('an unrelated local page cannot embed the viewer', await refused(local));
+await local.close();
+
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
@@ -33,9 +83,7 @@ page.on('dialog', (d) => d.accept());
 page.on('requestfailed', (r) => errors.push('requestfailed ' + r.url()));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 
-await page.goto('file://' + sample);
-await page.waitForURL(/viewer\.html/, { timeout: 10000 }).catch(() => {});
-check('file:// .md redirects to viewer', page.url().includes('viewer.html'), page.url());
+await page.goto(viewer + '?file=' + encodeURIComponent(sampleUrl));
 await page.waitForSelector('#doc h1', { timeout: 10000 });
 await page.waitForTimeout(1500);
 if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, 'read.png') });
@@ -326,11 +374,11 @@ check('relative link opens other doc in-app', (await page.textContent('#doc h1')
 
 // .txt rendered as Markdown
 const p2 = await ctx.newPage();
-await p2.goto('file://' + path.join(work, 'llms.txt'));
-await p2.waitForSelector('#doc h1', { timeout: 8000 }).catch(() => {});
-check('.txt rendered as Markdown', (await p2.textContent('#doc h1').catch(() => '')) === 'llms.txt');
-const viewer = new URL('viewer.html', p2.url()).href;
 const recentFile = path.join(work, 'llms.txt');
+const recentUrl = pathToFileURL(recentFile).href;
+await p2.goto(recentUrl);
+const textHeading = await p2.frameLocator('iframe[title="MarkCraft"]').locator('#doc h1').textContent();
+check('.txt rendered as Markdown at its original URL', textHeading === 'llms.txt' && p2.url() === recentUrl);
 await p2.goto(viewer);
 await rename(recentFile, recentFile + '.moved');
 await p2.locator('.recent a').filter({ hasText: 'llms.txt' }).click();
@@ -369,6 +417,18 @@ await page.click('.st-close');
 // Built-in agent against a local mock provider speaking both API formats.
 const seen = [];
 const mock = http.createServer((req, res) => {
+  if (req.url === '/remote.md') {
+    res.writeHead(200, { 'content-type': 'text/markdown' });
+    return res.end('# Remote Markdown');
+  }
+  if (req.url === '/embed.html') {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    return res.end(embeddedViewer);
+  }
+  if (req.method !== 'POST') {
+    res.writeHead(404);
+    return res.end();
+  }
   let body = '';
   req.on('data', (c) => (body += c));
   req.on('end', () => {
@@ -399,6 +459,14 @@ const mock = http.createServer((req, res) => {
 await new Promise((r) => mock.once('listening', r));
 const mockUrl = `http://127.0.0.1:${mock.address().port}`;
 
+const remote = await ctx.newPage();
+await remote.goto(mockUrl + '/remote.md');
+await remote.waitForURL((url) => url.href.startsWith(viewer + '?file='));
+check('HTTP Markdown still opens in the standalone viewer', await remote.locator('#doc h1').textContent() === 'Remote Markdown');
+await remote.goto(mockUrl + '/embed.html');
+check('a website cannot embed the viewer', await refused(remote));
+await remote.close();
+
 await page.evaluate(() => localStorage.removeItem('mc-llm-provider'));
 await page.click('[data-ptab="agent"]');
 await page.waitForTimeout(300);
@@ -426,13 +494,17 @@ mock.close();
 
 // Chinese UI
 const p3 = await ctx.newPage();
-await p3.goto('file://' + sample);
-await p3.waitForSelector('#doc h1', { timeout: 8000 });
-await p3.evaluate(() => chrome.storage.sync.get('settings').then(({ settings }) => chrome.storage.sync.set({ settings: { ...settings, language: 'zh-CN' } })));
-await p3.reload();
-await p3.waitForSelector('#doc h1', { timeout: 8000 });
-const zh = await p3.evaluate(() => ({ read: document.querySelector('#mode-switch [data-mode="read"]').textContent, outline: document.querySelector('.pane-title').textContent, h1: document.querySelector('#doc h1').textContent }));
-check('Chinese UI (content untouched)', zh.read === '阅读' && zh.outline === '大纲' && zh.h1 === 'MarkCraft Sample', JSON.stringify(zh));
+await p3.goto(sampleUrl + '#code');
+const zhPreview = p3.frameLocator('iframe[title="MarkCraft"]');
+await zhPreview.locator('#doc h1').waitFor();
+await zhPreview.locator('#dock [data-act="actions"]').click();
+await zhPreview.locator('#actions-menu [data-act="settings"]').click();
+await zhPreview.locator('.st-tabs [data-tab="general"]').click();
+await zhPreview.locator('select[data-key="language"]').selectOption('zh-CN');
+await zhPreview.locator('.pane-title').filter({ hasText: '大纲' }).waitFor({ state: 'attached' });
+await zhPreview.locator('#doc h1').waitFor();
+const zh = await zhPreview.locator('body').evaluate(() => ({ read: document.querySelector('#mode-switch [data-mode="read"]').textContent, outline: document.querySelector('.pane-title').textContent, h1: document.querySelector('#doc h1').textContent }));
+check('changing language reloads the preview at the same file URL', zh.read === '阅读' && zh.outline === '大纲' && zh.h1 === 'MarkCraft Sample' && p3.url() === sampleUrl + '#code', JSON.stringify(zh));
 if (process.env.SHOTS) await p3.screenshot({ path: path.join(process.env.SHOTS, 'zh.png') });
 await p3.close();
 

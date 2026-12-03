@@ -430,6 +430,7 @@ const ZH = {
   "Set the flag to “Enabled”.": "把该选项设为“Enabled”。",
   "Fully quit and relaunch your browser - closing the tab is not enough.": "完全退出并重新启动浏览器——只关闭标签页不够。",
   "Choose the original file once — later saves go straight to it": "请先选择一次原文件，之后保存会直接写入该文件",
+  "Could not open the file dialog.": "无法打开文件操作窗口。",
   "AI Provider": "AI 服务商",
   "AI provider": "AI 服务商",
   "No AI provider configured.": "尚未配置 AI 服务商。",

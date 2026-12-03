@@ -1,5 +1,6 @@
 // Where a document comes from and how to read, watch, write and resolve relative paths.
 import { db, storeHandle } from '../shared/db.js';
+import { fileDialog } from './file-dialog.js';
 
 export const MD_EXT = /\.(md|markdown|mdown|mkd|mkdn|mdwn|mdtxt|mdtext|mdx|rmd|qmd|txt)$/i;
 export const VIEWER = chrome.runtime.getURL('viewer.html');
@@ -11,11 +12,11 @@ async function writeHandle(handle, text) {
   await w.close();
 }
 
-async function ensurePermission(handle, interactive, mode = 'readwrite') {
+export async function ensurePermission(handle, interactive, mode = 'readwrite') {
   const opts = { mode };
   if ((await handle.queryPermission(opts)) === 'granted') return true;
   if (!interactive) return false;
-  return (await handle.requestPermission(opts)) === 'granted';
+  return (await fileDialog('Allow access', (win) => (win === window ? handle : win.structuredClone(handle)).requestPermission(opts))) === 'granted';
 }
 
 class AssetCache {
@@ -68,7 +69,7 @@ export class UrlSource {
   async write(text) {
     if (this.bound && (await ensurePermission(this.bound, true))) return writeHandle(this.bound, text);
     // Extensions cannot write to file:// URLs: ask once for the file and remember it.
-    const handle = await showSaveFilePicker({ suggestedName: this.name, types: PICKER_TYPES });
+    const handle = await fileDialog('Save', (win) => win.showSaveFilePicker({ suggestedName: this.name, types: PICKER_TYPES }));
     await writeHandle(handle, text);
     if (handle.name === this.name && this.isFile) {
       this.bound = handle;
@@ -87,10 +88,11 @@ export class UrlSource {
     return this.assets.get(url, async () => (await fetch(url)).blob());
   }
 
-  resolveLink(href) {
+  resolveLink(href, keepFileUrl = false) {
     let u;
     try { u = new URL(href, this.url); } catch { return null; }
     if (!/^(file|https?):$/.test(u.protocol) || !MD_EXT.test(decodeURIComponent(u.pathname))) return null;
+    if (keepFileUrl && u.protocol === 'file:') return u.href;
     return VIEWER + '?file=' + encodeURIComponent(u.href);
   }
 }

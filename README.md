@@ -10,6 +10,7 @@
 
 **Reading**
 - Takes over raw `.md` / `.markdown` / `.mdx` / … files on `file://` and http(s) (e.g. raw.githubusercontent.com); `.txt` optional
+- Keeps the original `file://` address when you navigate to a local Markdown file in Chrome
 - GitHub Flavored Markdown, highlight.js (12 syntax themes), KaTeX, footnotes, GitHub alerts, front-matter metadata card
 - Diagrams: Mermaid, Graphviz, WaveDrom (local), PlantUML (opt-in server with explicit consent) — fullscreen zoom/pan and SVG/PNG/JPEG download
 - Plugins: emoji, `==mark==`, `++ins++`, `~sub~`, `^sup^`, definition lists, abbreviations, `:::` containers, typographer, advanced tables, Mintlify components (Card, Tabs, Steps, Accordion, CodeGroup, callouts…)
@@ -65,7 +66,7 @@ npm test                              # end-to-end tests (Playwright, test/fixtu
 
 | Path | What |
 |---|---|
-| `src/detect.js` | content script: detects raw Markdown and opens the viewer |
+| `src/detect.js` | content script: detects raw Markdown, mounts the local viewer or redirects web documents |
 | `src/viewer/` | the viewer app (rendering, editor, panels, exports, presentation, mind map) |
 | `src/shared/` | settings + schema-driven settings UI, IndexedDB, i18n, icons, design tokens |
 | `src/popup.js`, `src/options.js` | toolbar popup and options page |

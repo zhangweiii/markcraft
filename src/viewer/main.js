@@ -9,7 +9,8 @@ import { Explorer, listUrlDirectory } from './explorer.js';
 import { Review } from './review.js';
 import { AgentPanel } from './agent.js';
 import { renderDiff, diffStats } from './diffview.js';
-import { sourceFromQuery, sourceFromHandle, NewSource, HandleSource, UrlSource, MD_EXT, VIEWER, PICKER_TYPES } from './sources.js';
+import { sourceFromQuery, sourceFromHandle, NewSource, HandleSource, UrlSource, MD_EXT, VIEWER, PICKER_TYPES, ensurePermission } from './sources.js';
+import { fileDialog } from './file-dialog.js';
 import * as llm from '../shared/llm.js';
 import { textStats, formatStats, Zoomer, attachZoom } from './extras.js';
 import { setupFolderTools } from './folders.js';
@@ -18,6 +19,8 @@ import { t, setLanguage, localize } from '../shared/i18n.js';
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
 const isMac = navigator.platform.includes('Mac');
+const TAB_NAVIGATION = 'mc-tab-navigation';
+let fileTabId;
 
 const S = {
   settings: null,
@@ -109,6 +112,7 @@ function updateTitle() {
   // The floating edit bar appears while editing or when there is something to save.
   $('#editbar').hidden = !src || (S.mode === 'read' && !S.dirty);
   document.title = (S.dirty ? '• ' : '') + (src ? src.name : 'MarkCraft');
+  if (fileTabId != null) window.parent.postMessage({ type: 'markcraft-title', title: document.title }, '*');
 }
 
 function markDirty() {
@@ -123,7 +127,7 @@ function renderCtx() {
     settings: S.settings,
     dark: isDark(),
     resolveAsset: (href) => S.source.resolveAsset(href),
-    resolveLink: (href) => S.source.resolveLink(href),
+    resolveLink: (href) => S.source.resolveLink(href, fileTabId != null),
     onTaskToggle: toggleTask,
   };
 }
@@ -313,7 +317,8 @@ async function uploadImage(file) {
 
 // ---------- loading documents ----------
 
-async function loadSource(src, { push = true, replace = false, initialText = null, keepMode = false } = {}) {
+async function loadSource(src, { push = true, replace = false, initialText = null, keepMode = false, mode, folderUrl } = {}) {
+  if (push && fileTabId != null) return navigateLocalTab(VIEWER + src.query, { mode: keepMode ? S.mode : undefined });
   await src.init();
   let text;
   try {
@@ -345,15 +350,13 @@ async function loadSource(src, { push = true, replace = false, initialText = nul
   updateTitle();
   if (src.key) addRecent({ key: src.key, name: src.name, path: src.path, query: src.query, kind: src.kind });
   review.load(src.key);
-  setupExplorerFor(src);
-  const mode = keepMode ? S.mode : src.kind === 'new' ? 'edit' : S.settings.defaultMode;
+  setupExplorerFor(src, folderUrl);
+  const nextMode = mode ?? (keepMode ? S.mode : src.kind === 'new' ? 'edit' : S.settings.defaultMode);
   S.mode = null;
-  await setMode(mode);
+  await setMode(nextMode);
   if (!$('#agent-pane').hidden) agent.refresh();
-  if (location.hash) {
-    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-    target?.scrollIntoView();
-  } else els.scroller.scrollTop = 0;
+  if (location.hash) requestAnimationFrame(() => scrollToHeading(location.hash));
+  else els.scroller.scrollTop = 0;
   startWatch();
 }
 
@@ -396,6 +399,10 @@ async function showLoadError(src, e) {
 
 async function openFromLocation() {
   const params = new URLSearchParams(location.search);
+  const navigation = JSON.parse(sessionStorage.getItem(TAB_NAVIGATION));
+  sessionStorage.removeItem(TAB_NAVIGATION);
+  const target = fileTabId == null ? location.href : params.get('file');
+  const options = navigation?.target === target ? navigation : {};
   let src = null;
   try {
     src = await sourceFromQuery(params);
@@ -409,18 +416,45 @@ async function openFromLocation() {
     initialText = (await chrome.storage.session.get('pendingText')).pendingText || '';
     chrome.storage.session.remove('pendingText');
   }
-  await loadSource(src, { push: false, initialText });
+  await loadSource(src, { push: false, initialText, mode: options.mode, folderUrl: options.folderUrl });
+  if (options.query && S.source) showFolderMatch(options.query);
 }
 
-async function navigate(href, newTab = false) {
-  if (newTab) return window.open(href, '_blank');
-  if (!confirmDiscard()) return;
+async function navigateLocalTab(href, { newTab = false, query, mode } = {}) {
+  const url = new URL(href);
+  const file = url.searchParams.get('file');
+  const target = file?.startsWith('file:') ? file : href;
+  if (newTab) return chrome.tabs.create({ url: target, openerTabId: fileTabId });
+  const folderUrl = explorer.root?.type === 'url' ? explorer.root.url : undefined;
+  sessionStorage.setItem(TAB_NAVIGATION, JSON.stringify({ target, query, mode, folderUrl }));
+  const dirty = S.dirty;
+  S.dirty = false;
+  try {
+    await chrome.tabs.update(fileTabId, { url: target });
+  } catch (e) {
+    S.dirty = dirty;
+    sessionStorage.removeItem(TAB_NAVIGATION);
+    throw e;
+  }
+}
+
+function showFolderMatch(query) {
+  find.open();
+  find.input.value = query;
+  find.search(true);
+}
+
+async function navigate(href, newTab = false, query) {
+  if (newTab && fileTabId == null) return window.open(href, '_blank');
+  if (!newTab && !confirmDiscard()) return;
   const url = new URL(href);
   try {
+    if (fileTabId != null) return await navigateLocalTab(href, { newTab, query });
     const src = await sourceFromQuery(url.searchParams);
     if (!src) return;
     history.pushState(null, '', href);
     await loadSource(src, { push: false });
+    if (query) showFolderMatch(query);
   } catch (e) {
     toast(e.message, 'error');
   }
@@ -465,9 +499,9 @@ async function showWelcomeScreen(error) {
 // ---------- explorer ----------
 
 let explorerRootKey = null;
-async function setupExplorerFor(src) {
+async function setupExplorerFor(src, folderUrl) {
   let root = null;
-  if (src.kind === 'url' && src.isFile) root = { type: 'url', url: src.dirUrl };
+  if (src.kind === 'url' && src.isFile) root = { type: 'url', url: folderUrl && src.url.startsWith(folderUrl) ? folderUrl : src.dirUrl };
   if (src.kind === 'handle' && src.root) root = { type: 'handle', handle: src.root, id: src.rootId };
   const key = root ? root.url || root.id : null;
   if (root && explorer.root && (explorer.root.type === 'url' && root.type === 'url' ? src.url.startsWith(explorer.root.url) : explorer.root.id === root.id)) {
@@ -488,7 +522,7 @@ async function openFolder() {
   }
   let dir;
   try {
-    dir = await showDirectoryPicker({ mode: 'readwrite' });
+    dir = await fileDialog('Open folder…', (win) => win.showDirectoryPicker({ mode: 'readwrite' }));
   } catch (e) {
     if (e.name !== 'AbortError') toast(e.message, 'error');
     return;
@@ -527,7 +561,7 @@ async function useFolder(dir) {
 async function openFile() {
   let handle;
   try {
-    [handle] = await showOpenFilePicker({ types: PICKER_TYPES, excludeAcceptAllOption: false });
+    [handle] = await fileDialog('Open file…', (win) => win.showOpenFilePicker({ types: PICKER_TYPES, excludeAcceptAllOption: false }));
   } catch (e) {
     if (e.name !== 'AbortError') toast(e.message, 'error');
     return;
@@ -543,7 +577,7 @@ async function save({ as = false, quiet = false } = {}) {
   try {
     let next;
     if (as) {
-      const handle = await showSaveFilePicker({ suggestedName: S.source.name, types: PICKER_TYPES });
+      const handle = await fileDialog('Save As', (win) => win.showSaveFilePicker({ suggestedName: S.source.name, types: PICKER_TYPES }));
       const w = await handle.createWritable();
       await w.write(text);
       await w.close();
@@ -554,6 +588,7 @@ async function save({ as = false, quiet = false } = {}) {
       next = await S.source.write(text);
     }
     S.diskText = text;
+    if (next && fileTabId != null) return await loadSource(next, { keepMode: true });
     if (next) {
       const mode = S.mode;
       await loadSource(next, { initialText: text, keepMode: true });
@@ -935,7 +970,7 @@ function setupDrop() {
     const handle = await item?.getAsFileSystemHandle?.();
     if (!handle) return;
     if (handle.kind === 'directory') {
-      if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') return;
+      if (!(await ensurePermission(handle, true).catch(() => false))) return;
       return useFolder(handle);
     }
     if (!MD_EXT.test(handle.name) && !/\.txt$/i.test(handle.name)) return toast('Not a Markdown file: ' + handle.name, 'error');
@@ -972,7 +1007,10 @@ async function openSettings(tab) {
   if (tab) sessionStorage.setItem('mc-settings-tab', tab);
   const dlg = $('#settings-modal');
   settingsUi?.destroy();
-  settingsUi = await mountSettings($('#settings-root'), { onClose: () => dlg.close() });
+  settingsUi = await mountSettings($('#settings-root'), {
+    onClose: () => dlg.close(),
+    reloadPage: fileTabId == null ? undefined : () => chrome.tabs.reload(fileTabId),
+  });
   // The AI provider is stored outside the synced settings, so re-check it on close.
   dlg.onclose = () => { if (!$('#agent-pane').hidden) agent.refresh(); };
   dlg.showModal();
@@ -1145,13 +1183,7 @@ const folders = setupFolderTools({
   explorer,
   toast,
   showFiles: () => setSidebar(true),
-  openAt: async (href, query, newTab) => {
-    if (newTab) return window.open(href, '_blank');
-    await navigate(href);
-    find.open();
-    find.input.value = query;
-    find.search(true);
-  },
+  openAt: (href, query, newTab) => navigate(href, newTab, query),
 });
 
 const review = new Review({
@@ -1206,7 +1238,8 @@ const actions = {
   'copy-html': () => S.source && copyRich(),
   'copy-md': async () => { await navigator.clipboard.writeText(S.text); toast('Markdown copied'); },
   'view-raw': () => {
-    if (S.source?.kind === 'url') window.open(S.source.url + '#raw', '_blank');
+    if (fileTabId != null) chrome.tabs.create({ url: S.source.url + '#raw', openerTabId: fileTabId });
+    else if (S.source?.kind === 'url') window.open(S.source.url + '#raw', '_blank');
     else if (S.source) window.open(URL.createObjectURL(new Blob([S.text], { type: 'text/plain;charset=utf-8' })), '_blank');
   },
   shortcuts: () => shortcutsHelp(),
@@ -1310,6 +1343,16 @@ function explorerOptions() {
   };
 }
 
+function scrollToHeading(hash, behavior) {
+  let id = hash.slice(1);
+  try { id = decodeURIComponent(id); } catch {}
+  const target = document.getElementById(id) || document.getElementById('user-content-' + id);
+  if (!target) return null;
+  const top = els.scroller.scrollTop + target.getBoundingClientRect().top - els.scroller.getBoundingClientRect().top - 12;
+  els.scroller.scrollTo({ top, behavior });
+  return id;
+}
+
 document.addEventListener('click', (e) => {
   const btn = e.target.closest('[data-act]');
   if (!e.target.closest('.menu, .actions-grid, [data-act="actions"], [data-act="fx-sort"], [data-act="fx-more"]')) closeMenus();
@@ -1327,9 +1370,11 @@ document.addEventListener('click', (e) => {
   const anchor = e.target.closest('#doc a[href^="#"]');
   if (anchor) {
     e.preventDefault();
-    const id = decodeURIComponent(anchor.getAttribute('href').slice(1));
-    const target = document.getElementById(id) || document.getElementById('user-content-' + id);
-    if (target) { history.replaceState(null, '', '#' + id); els.scroller.scrollTo({ top: els.scroller.scrollTop + target.getBoundingClientRect().top - els.scroller.getBoundingClientRect().top - 12, behavior: 'smooth' }); }
+    const id = scrollToHeading(anchor.getAttribute('href'), 'smooth');
+    if (id) {
+      history.replaceState(null, '', '#' + encodeURIComponent(id));
+      if (fileTabId != null) window.parent.postMessage({ type: 'markcraft-heading', id }, '*');
+    }
   }
   if (e.target.closest('#doc, #editor') && window.getSelection()?.isCollapsed) review.hitTest(e.clientX, e.clientY);
 });
@@ -1425,11 +1470,26 @@ async function init() {
   }
 }
 
-// viewer.html must be web-accessible for detect.js to redirect to it, which also lets
-// any site embed it. Refuse to run framed so a page cannot clickjack saves or the
-// agent.
-if (window.top === window) init();
-else document.body.replaceChildren('MarkCraft cannot be embedded in another page.');
+async function start() {
+  if (window.top === window) return init();
+  // Only run inside a top-level local document that the detector has taken over.
+  const ancestors = location.ancestorOrigins;
+  const file = new URLSearchParams(location.search).get('file');
+  if (ancestors.length === 1 && ancestors[0] === 'file://' && file?.startsWith('file:')) {
+    const tab = await chrome.tabs.getCurrent();
+    const verified = tab && await chrome.tabs.sendMessage(tab.id, { type: 'markcraft-local-preview', file }, { frameId: 0 }).catch(() => false);
+    if (verified) {
+      fileTabId = tab.id;
+      window.addEventListener('message', (event) => {
+        if (event.source !== window.parent || event.origin !== 'file://' || event.data?.type !== 'markcraft-heading') return;
+        if (event.data.hash) scrollToHeading(event.data.hash);
+      });
+      return init();
+    }
+  }
+  document.body.replaceChildren('MarkCraft cannot be embedded in another page.');
+}
+start();
 
 // Exposed for automated tests.
 window.__markcraft = { S, setMode, save, acceptExternal, review, db, UrlSource, llm };

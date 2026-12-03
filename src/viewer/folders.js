@@ -2,6 +2,7 @@
 import { db } from '../shared/db.js';
 import { escapeHtml } from './render.js';
 import { t } from '../shared/i18n.js';
+import { ensurePermission } from './sources.js';
 
 const $ = (s) => document.querySelector(s);
 
@@ -87,7 +88,7 @@ export function setupFolderTools({ explorer, openAt, toast, showFiles }) {
     if (b.type === 'url') return explorer.setRoot({ type: 'url', url: b.url });
     const rec = await db.get('handles', b.id);
     if (!rec) return toast('That folder is no longer available', 'error');
-    if ((await rec.handle.requestPermission({ mode: 'readwrite' })) !== 'granted') return;
+    if (!(await ensurePermission(rec.handle, true).catch(() => false))) return;
     explorer.setRoot({ type: 'handle', handle: rec.handle, id: b.id });
   });
 
